@@ -431,7 +431,6 @@ ContentManager::BookInfo ContentManager::getBookInfos(QString id, const QStringL
 
     if ( !b || preferRemote ) {
         try {
-            QMutexLocker locker(&remoteLibraryLocker);
             b = &mp_remoteLibrary->getBookById(id.toStdString());
         } catch(...) {}
     }
@@ -461,7 +460,6 @@ ContentManager::BookState ContentManager::getBookState(QString bookId)
     } catch (...) {}
 
     try {
-        QMutexLocker locker(&remoteLibraryLocker);
         const kiwix::Book& b = mp_remoteLibrary->getBookById(bookId.toStdString());
         return !b.getUrl(kiwix::Book::AcquisitionLinkKind::BITTORRENT).empty()
              ? BookState::AVAILABLE_ONLINE
@@ -501,10 +499,8 @@ void ContentManager::openBook(const QString &id)
 void ContentManager::openBookPreview(const QString &id)
 {
     try {
-        QMutexLocker locker(&remoteLibraryLocker);
         const std::string &downloadUrl =
             mp_remoteLibrary->getBookById(id.toStdString()).getUrl(kiwix::Book::AcquisitionLinkKind::DIRECT);
-        locker.unlock();
 
         /* Extract the Zim name from the book's download URL */
         const auto zimNameStartIndex = downloadUrl.find_last_of('/') + 1;
@@ -672,7 +668,6 @@ void ContentManager::startDownload(QString id)
 const kiwix::Book& ContentManager::getRemoteOrLocalBook(const QString &id)
 {
     try {
-        QMutexLocker locker(&remoteLibraryLocker);
         return mp_remoteLibrary->getBookById(id.toStdString());
     } catch (...) {
         return mp_library->getBookById(id);
@@ -891,10 +886,7 @@ void ContentManager::updateRemoteLibrary(int updateId, const QString& content) {
 
 void ContentManager::setRemoteLibrary(kiwix::LibraryPtr library)
 {
-    {
-        QMutexLocker locker(&remoteLibraryLocker);
-        mp_remoteLibrary = library;
-    }
+    mp_remoteLibrary = library;
     emit(booksChanged());
     emit(pendingRequest(false));
 }
@@ -967,7 +959,6 @@ QStringList ContentManager::getBookIds()
         return list;
     } else {
         filter.remote(true);
-        QMutexLocker locker(&remoteLibraryLocker);
         auto bookIds = mp_remoteLibrary->filter(filter);
         mp_remoteLibrary->sort(bookIds, m_sortBy, m_sortOrderAsc);
         QStringList list;
