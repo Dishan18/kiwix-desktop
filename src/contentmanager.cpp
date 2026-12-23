@@ -127,7 +127,12 @@ ContentManager::ContentManager(Library* library)
         setLanguages();
     });
     connect(&m_remoteLibraryManager, &OpdsRequestManager::requestReceived, this, &ContentManager::updateRemoteLibrary);
-    connect(&m_remoteLibraryManager, &OpdsRequestManager::requestFailed, this, &ContentManager::handleRemoteLibraryError);
+    connect(&m_remoteLibraryManager, &OpdsRequestManager::requestFailed, this, [=](int updateId, const QString& errorDetails) {
+        // Failures of superseded updates (including aborted ones) are ignored
+        if ( updateId == m_remoteLibraryUpdateId ) {
+            handleRemoteLibraryError(errorDetails);
+        }
+    });
     connect(mp_view, &ContentManagerView::retryRequested, this, &ContentManager::updateLibrary);
     connect(mp_view->getView(), SIGNAL(customContextMenuRequested(const QPoint &)), this, SLOT(onCustomContextMenu(const QPoint &)));
     connect(this, &ContentManager::pendingRequest, mp_view, &ContentManagerView::showLoader);
@@ -837,9 +842,10 @@ void ContentManager::updateLibrary() {
         emit(booksChanged());
         return;
     }
+    ++m_remoteLibraryUpdateId;
     try {
         emit(pendingRequest(true));
-        m_remoteLibraryManager.doUpdate(m_currentLanguage, m_categoryFilter);
+        m_remoteLibraryManager.doUpdate(m_remoteLibraryUpdateId, m_currentLanguage, m_categoryFilter);
     } catch (const std::runtime_error& e) {
         handleRemoteLibraryError(e.what());
     }
@@ -857,7 +863,12 @@ QString describeInvalidCatalog(const QString& content, const QString& url)
 
 } // unnamed namespace
 
-void ContentManager::updateRemoteLibrary(const QString& content) {
+void ContentManager::updateRemoteLibrary(int updateId, const QString& content) {
+    if ( updateId != m_remoteLibraryUpdateId ) {
+        // Another update has been requested in the meantime
+        return;
+    }
+
     (void) QtConcurrent::run([=]() {
         const auto library = kiwix::Library::create();
         kiwix::Manager manager(library);
@@ -865,6 +876,10 @@ void ContentManager::updateRemoteLibrary(const QString& content) {
 
         // This is a worker thread, so let the main thread handle the result
         QMetaObject::invokeMethod(this, [=]() {
+            if ( updateId != m_remoteLibraryUpdateId ) {
+                // Another update has been requested during parsing
+                return;
+            }
             // An invalid catalog must not leave the previous library in use
             setRemoteLibrary(isValid ? library : kiwix::Library::create());
             if ( !isValid ) {
