@@ -159,6 +159,7 @@ private: // functions
     void updateModel();
     void setCategories();
     void setLanguages();
+    void handleRemoteLibraryError(const QString& errorDetails);
     QStringSet getLibraryZims(QString dirPath) const;
     void resetKnownZims(QStringSet dirList);
     void asyncUpdateLibraryFromDir(QString dir);
