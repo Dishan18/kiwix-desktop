@@ -152,6 +152,7 @@ private: // types
     typedef QMap<QString, MonitoredZimFileInfo> ZimFileName2InfoMap;
 
 private: // functions
+    QStringList getBooksVisibleInLocalLibrary(kiwix::Filter filter) const;
     QStringList getBookIds();
     // reallyEraseBook() doesn't ask for confirmation (unlike eraseBook())
     void reallyEraseBook(const QString& id, bool moveToTrash);
