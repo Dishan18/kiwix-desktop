@@ -386,8 +386,9 @@ void TabBar::closeTab(int index)
     if (ZimView* zv = qobject_cast<ZimView*>(mp_stackedWidget->widget(index))) {
         WebView* webView = zv->getWebView();
         const QUrl url = webView->url();
-        // An empty new tab has nothing to reopen
-        if (!url.isEmpty()) {
+        // A tab where nothing was loaded has nothing to reopen. url() can't be
+        // used to check that, see closeTabIfEmpty().
+        if (!webView->history()->currentItem().url().isEmpty()) {
             // scrollPosition() is in zoomed pixels, window.scrollTo() takes
             // CSS pixels
             const QPointF scroll = webView->page()->scrollPosition() / webView->zoomFactor();
