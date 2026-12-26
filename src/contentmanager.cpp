@@ -127,6 +127,13 @@ ContentManager::ContentManager(Library* library)
         setLanguages();
     });
     connect(&m_remoteLibraryManager, &OpdsRequestManager::requestReceived, this, &ContentManager::updateRemoteLibrary);
+    connect(&m_remoteLibraryManager, &OpdsRequestManager::requestFailed, this, [=](int updateId, const QString& errorDetails) {
+        // Failures of superseded updates (including aborted ones) are ignored
+        if ( updateId == m_remoteLibraryUpdateId ) {
+            handleRemoteLibraryError(errorDetails);
+        }
+    });
+    connect(mp_view, &ContentManagerView::retryRequested, this, &ContentManager::updateLibrary);
     connect(mp_view->getView(), SIGNAL(customContextMenuRequested(const QPoint &)), this, SLOT(onCustomContextMenu(const QPoint &)));
     connect(this, &ContentManager::pendingRequest, mp_view, &ContentManagerView::showLoader);
     connect(treeView, &QTreeView::doubleClicked, this, &ContentManager::openBookWithIndex);
@@ -424,7 +431,6 @@ ContentManager::BookInfo ContentManager::getBookInfos(QString id, const QStringL
 
     if ( !b || preferRemote ) {
         try {
-            QMutexLocker locker(&remoteLibraryLocker);
             b = &mp_remoteLibrary->getBookById(id.toStdString());
         } catch(...) {}
     }
@@ -454,7 +460,6 @@ ContentManager::BookState ContentManager::getBookState(QString bookId)
     } catch (...) {}
 
     try {
-        QMutexLocker locker(&remoteLibraryLocker);
         const kiwix::Book& b = mp_remoteLibrary->getBookById(bookId.toStdString());
         return !b.getUrl(kiwix::Book::AcquisitionLinkKind::BITTORRENT).empty()
              ? BookState::AVAILABLE_ONLINE
@@ -494,10 +499,8 @@ void ContentManager::openBook(const QString &id)
 void ContentManager::openBookPreview(const QString &id)
 {
     try {
-        QMutexLocker locker(&remoteLibraryLocker);
         const std::string &downloadUrl =
             mp_remoteLibrary->getBookById(id.toStdString()).getUrl(kiwix::Book::AcquisitionLinkKind::DIRECT);
-        locker.unlock();
 
         /* Extract the Zim name from the book's download URL */
         const auto zimNameStartIndex = downloadUrl.find_last_of('/') + 1;
@@ -665,7 +668,6 @@ void ContentManager::startDownload(QString id)
 const kiwix::Book& ContentManager::getRemoteOrLocalBook(const QString &id)
 {
     try {
-        QMutexLocker locker(&remoteLibraryLocker);
         return mp_remoteLibrary->getBookById(id.toStdString());
     } catch (...) {
         return mp_library->getBookById(id);
@@ -835,21 +837,67 @@ void ContentManager::updateLibrary() {
         emit(booksChanged());
         return;
     }
+    ++m_remoteLibraryUpdateId;
     try {
         emit(pendingRequest(true));
-        m_remoteLibraryManager.doUpdate(m_currentLanguage, m_categoryFilter);
-    } catch (std::runtime_error&) {}
+        m_remoteLibraryManager.doUpdate(m_remoteLibraryUpdateId, m_currentLanguage, m_categoryFilter);
+    } catch (const std::runtime_error& e) {
+        handleRemoteLibraryError(e.what());
+    }
 }
 
-void ContentManager::updateRemoteLibrary(const QString& content) {
+namespace
+{
+
+// Technical description of the problem, intended for the log
+QString describeInvalidCatalog(const QString& content, const QString& url)
+{
+    return QString("%1 replied with an invalid catalog (%2 characters): %3")
+               .arg(url, QString::number(content.size()), content.left(200));
+}
+
+} // unnamed namespace
+
+void ContentManager::updateRemoteLibrary(int updateId, const QString& content) {
+    if ( updateId != m_remoteLibraryUpdateId ) {
+        // Another update has been requested in the meantime
+        return;
+    }
+
     (void) QtConcurrent::run([=]() {
-        QMutexLocker locker(&remoteLibraryLocker);
-        mp_remoteLibrary = kiwix::Library::create();
-        kiwix::Manager manager(mp_remoteLibrary);
-        manager.readOpds(content.toStdString(), getRemoteLibraryUrl().toStdString());
-        emit(this->booksChanged());
-        emit(this->pendingRequest(false));
+        const auto library = kiwix::Library::create();
+        kiwix::Manager manager(library);
+        const bool isValid = manager.readOpds(content.toStdString(), getRemoteLibraryUrl().toStdString());
+
+        // This is a worker thread, so let the main thread handle the result
+        QMetaObject::invokeMethod(this, [=]() {
+            if ( updateId != m_remoteLibraryUpdateId ) {
+                // Another update has been requested during parsing
+                return;
+            }
+            // An invalid catalog must not leave the previous library in use
+            setRemoteLibrary(isValid ? library : kiwix::Library::create());
+            if ( !isValid ) {
+                handleRemoteLibraryError(describeInvalidCatalog(content, getRemoteLibraryUrl()));
+            }
+        }, Qt::QueuedConnection);
     });
+}
+
+void ContentManager::setRemoteLibrary(kiwix::LibraryPtr library)
+{
+    mp_remoteLibrary = library;
+    emit(booksChanged());
+    emit(pendingRequest(false));
+}
+
+void ContentManager::handleRemoteLibraryError(const QString& errorDetails)
+{
+    qWarning() << "Failed to load the online catalog:" << errorDetails;
+    // The user may have switched to the local files in the meantime
+    if ( !m_local ) {
+        mp_view->showError(gt("catalog-error-text"));
+    }
 }
 
 void ContentManager::updateLanguages(const QString& content) {
@@ -911,7 +959,6 @@ QStringList ContentManager::getBookIds()
         return list;
     } else {
         filter.remote(true);
-        QMutexLocker locker(&remoteLibraryLocker);
         auto bookIds = mp_remoteLibrary->filter(filter);
         mp_remoteLibrary->sort(bookIds, m_sortBy, m_sortOrderAsc);
         QStringList list;
