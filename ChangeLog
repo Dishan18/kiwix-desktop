@@ -39,6 +39,7 @@ Library:
 * FIX: Report errors that interrupt a download (@hamazaspavetisyan #1091)
 * FIX: Consistent file size and download speed format (@RaphaelFakhri #1570)
 * FIX: Timeout for requests to the online catalog (@kelson42 #1682)
+* FIX: Report failures to load the online catalog (@hamazaspavetisyan #1500)
 * NEW: Downloads based on libtorrent instead of aria2c (@veloman-yunkan @hamazaspavetisyan #1463 #1464 #1597)
 * NEW: Use the /catalog/v3 OPDS feeds (@hamazaspavetisyan #1595)
 * NEW: Local library stored in library.opds instead of library.xml (@hamazaspavetisyan #1539)
