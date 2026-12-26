@@ -565,10 +565,30 @@ void ContentManager::updateDownload(QString bookId, const DownloadInfo& download
             downloadCompleted(bookId, downloadPath);
         } else {
             mp_library->updateBookBeingDownloaded(bookId, downloadPath);
+            const bool wasPaused = downloadState->getStatus() == DownloadState::PAUSED;
             downloadState->update(downloadInfo);
             managerModel->updateDownload(bookId);
+
+            // Report the failure only once after the download has been started
+            // or resumed
+            const bool isPaused = downloadState->getStatus() == DownloadState::PAUSED;
+            if ( downloadInfo["status"].toString() == "error" && isPaused && !wasPaused ) {
+                reportDownloadFailure(bookId, downloadInfo["error"].toString());
+            }
         }
     }
+}
+
+void ContentManager::reportDownloadFailure(QString bookId, QString errorText)
+{
+    std::cerr << "The download of book " << bookId.toStdString()
+              << " failed: " << errorText.toStdString() << std::endl;
+
+    const auto& book = mp_library->getBookById(bookId);
+    auto text = gt("download-failed-text");
+    text = text.replace("{{ZIM}}", QString::fromStdString(book.getTitle()));
+    text = text.replace("{{ERROR}}", errorText);
+    handleError(gt("error-title"), text);
 }
 
 void ContentManager::handleError(QString errSummary, QString errDetails)
