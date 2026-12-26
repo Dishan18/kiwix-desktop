@@ -928,6 +928,21 @@ void ContentManager::setSearch(const QString &search)
     emit(booksChanged());
 }
 
+QStringList ContentManager::getBooksVisibleInLocalLibrary(kiwix::Filter filter) const
+{
+    filter.local(true);
+    QStringList list;
+    for ( const auto& bookId : mp_library->listBookIds(filter, m_sortBy, m_sortOrderAsc) ) {
+        // Books being downloaded are listed too, since they
+        // may be missing from the online catalog
+        if ( mp_library->getBookById(bookId).isPathValid()
+          || mp_library->isBookBeingDownloaded(bookId) ) {
+            list.append(bookId);
+        }
+    }
+    return list;
+}
+
 QStringList ContentManager::getBookIds()
 {
     kiwix::Filter filter;
@@ -946,17 +961,7 @@ QStringList ContentManager::getBookIds()
         filter.category(m_categoryFilter.toStdString());
 
     if (m_local) {
-        filter.local(true);
-        QStringList list;
-        for ( const auto& bookId : mp_library->listBookIds(filter, m_sortBy, m_sortOrderAsc) ) {
-            // Books being downloaded are listed too, since they
-            // may be missing from the online catalog
-            if ( mp_library->getBookById(bookId).isPathValid()
-              || mp_library->isBookBeingDownloaded(bookId) ) {
-                list.append(bookId);
-            }
-        }
-        return list;
+        return getBooksVisibleInLocalLibrary(filter);
     } else {
         filter.remote(true);
         auto bookIds = mp_remoteLibrary->filter(filter);
