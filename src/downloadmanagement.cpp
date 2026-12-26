@@ -28,7 +28,8 @@ DownloadState::Status getDownloadStatus(QString status)
     if ( status == "active" )    return DownloadState::DOWNLOADING;
     if ( status == "paused" )    return DownloadState::PAUSED;
     if ( status == "waiting" )   return DownloadState::WAITING;
-    if ( status == "error" )     return DownloadState::DOWNLOAD_ERROR;
+    // A failed download is paused, so that it can be resumed by the user
+    if ( status == "error" )     return DownloadState::PAUSED;
     return DownloadState::UNKNOWN;
 }
 
@@ -247,6 +248,10 @@ void DownloadManager::updateDownload(QString bookId)
     DownloadInfo downloadInfo;
     try {
         downloadInfo = getDownloadInfo(bookId);
+        if ( downloadInfo["status"].toString() == "error" ) {
+            // libtorrent doesn't pause the torrent after every error
+            pauseDownload(bookId);
+        }
     } catch ( ... ) {
         emit downloadDisappeared(bookId);
         return;
@@ -259,8 +264,30 @@ void DownloadManager::updateDownload(QString bookId)
 namespace
 {
 
+// If data can't be written (e.g. because the disk is full) libtorrent may
+// merely switch the torrent to the upload mode, without setting errc. Then the
+// torrent is still reported as being downloaded though nothing is downloaded
+// any more.
+bool isInUploadMode(const lt::torrent_status& status)
+{
+    return bool(status.flags & lt::torrent_flags::upload_mode);
+}
+
+QString getErrorText(const lt::torrent_status& status)
+{
+    if ( status.errc )
+        return QString::fromLocal8Bit(status.errc.message().c_str());
+
+    return isInUploadMode(status) ? gt("download-write-error") : QString();
+}
+
 QString torrentStatus2QString(const lt::torrent_status& status)
 {
+    // This must be checked first since a failed torrent is paused, too
+    if ( status.errc || isInUploadMode(status) ) {
+        return "error";
+    }
+
     if ( status.flags & lt::torrent_flags::paused ) {
         return "paused";
     }
@@ -294,6 +321,7 @@ DownloadInfo DownloadManager::getDownloadInfo(QString bookId) const
     const auto filePath = st.save_path + "/" + st.name;
     return {
              { "status"          , torrentStatus2QString(st)   },
+             { "error"           , getErrorText(st)            },
              { "completedLength" , QString::number(st.total_done) },
              { "totalLength"     , QString::number(st.total)     },
              { "downloadSpeed"   , QString::number(st.download_rate)   },
@@ -415,6 +443,9 @@ void DownloadManager::resumeDownload(const QString& bookId)
 {
     const auto ds = getDownloadState(bookId);
     if ( ds && ds->torrentHandle.is_valid() ) {
+        // Try again if the download has failed
+        ds->torrentHandle.clear_error();
+        ds->torrentHandle.unset_flags(lt::torrent_flags::upload_mode);
         ds->torrentHandle.resume();
     }
 }

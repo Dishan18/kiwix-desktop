@@ -185,6 +185,7 @@ private: // functions
     void removeDownload(QString bookId);
     void downloadDisappeared(QString bookId);
     void downloadCompleted(QString bookId, QString path);
+    void reportDownloadFailure(QString bookId, QString errorText);
 
 private: // data
     Library* mp_library;

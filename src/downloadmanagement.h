@@ -73,7 +73,6 @@ public: // types
         NEWBORN,
         UNKNOWN,
         WAITING,
-        DOWNLOAD_ERROR,
         DOWNLOADING,
         PAUSE_REQUESTED,
         PAUSED,
