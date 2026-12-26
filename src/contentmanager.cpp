@@ -411,17 +411,18 @@ ContentManager::BookState getStateOfLocalBook(const kiwix::Book& book)
 ContentManager::BookInfo ContentManager::getBookInfos(QString id, const QStringList &keys)
 {
     const kiwix::Book* b = nullptr;
+    bool preferRemote = false;
     try {
         b = &mp_library->getBookById(id);
         if ( mp_library->isBookBeingDownloaded(id) ) {
             // The book is still being downloaded and has been entered into the
             // local library for technical reasons only. Get the book info from
-            // the remote library.
-            b = nullptr;
+            // the remote library, if possible.
+            preferRemote = true;
         }
     } catch (...) {}
 
-    if ( !b ) {
+    if ( !b || preferRemote ) {
         try {
             QMutexLocker locker(&remoteLibraryLocker);
             b = &mp_remoteLibrary->getBookById(id.toStdString());
@@ -756,7 +757,11 @@ void ContentManager::downloadWasCancelled(const QString& id)
     QFile::remove(QString::fromStdString(mp_library->getBookFilePath(id)));
     mp_library->removeBookFromLibraryById(id);
     mp_library->save();
-    emit(oneBookChanged(id));
+    if (m_local) {
+        emit(mp_library->booksChanged());
+    } else {
+        emit(oneBookChanged(id));
+    }
 }
 
 void ContentManager::setCurrentLanguage(FilterList langPairList)
@@ -874,8 +879,16 @@ QStringList ContentManager::getBookIds()
 
     if (m_local) {
         filter.local(true);
-        filter.valid(true);
-        return mp_library->listBookIds(filter, m_sortBy, m_sortOrderAsc);
+        QStringList list;
+        for ( const auto& bookId : mp_library->listBookIds(filter, m_sortBy, m_sortOrderAsc) ) {
+            // Books being downloaded are listed too, since they
+            // may be missing from the online catalog
+            if ( mp_library->getBookById(bookId).isPathValid()
+              || mp_library->isBookBeingDownloaded(bookId) ) {
+                list.append(bookId);
+            }
+        }
+        return list;
     } else {
         filter.remote(true);
         QMutexLocker locker(&remoteLibraryLocker);
